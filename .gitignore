@@ -1,0 +1,4 @@
+reportes/
+*.log
+.DS_Store
+Thumbs.db

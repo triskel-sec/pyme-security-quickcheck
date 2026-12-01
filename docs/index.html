@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PyME Security QuickCheck — Auditor Pasivo de Correo y Dominio</title>
+  <style>
+    :root {
+      --bg: #0B1120;
+      --surface: #111827;
+      --card: #FFFFFF;
+      --border: #E2E8F0;
+      --text: #0F172A;
+      --muted: #475569;
+      --accent: #2563EB;
+      --green: #15803D;
+      --green-bg: #DCFCE7;
+      --amber: #B45309;
+      --amber-bg: #FEF3C7;
+      --red: #DC2626;
+      --red-bg: #FEE2E2;
+    }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; background:#F1F5F9; color:var(--text); }
+    .hero { background: linear-gradient(135deg, #0F172A 0%, #1E3A8A 100%); color:#fff; padding:32px 16px 40px; }
+    .wrap { max-width:940px; margin:0 auto; }
+    .tag { display:inline-block; background:rgba(255,255,255,0.14); border:1px solid rgba(255,255,255,0.25); padding:5px 12px; border-radius:999px; font-size:13px; font-weight:700; margin-bottom:10px; }
+    h1 { margin:0 0 8px; font-size:28px; }
+    .sub { margin:0; opacity:0.9; font-size:16px; max-width:720px; }
+    .search-card { background:#fff; border-radius:16px; padding:18px; margin:-24px auto 20px; box-shadow:0 12px 30px rgba(15,23,42,0.12); border:1px solid var(--border); }
+    .row { display:flex; gap:10px; flex-wrap:wrap; }
+    .input { flex:1; min-width:220px; padding:14px 16px; font-size:17px; border:2px solid #CBD5E1; border-radius:12px; outline:none; }
+    .input:focus { border-color:var(--accent); }
+    .btn { border:none; border-radius:12px; padding:14px 20px; font-size:16px; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:8px; }
+    .btn-primary { background:var(--accent); color:#fff; }
+    .btn-primary:hover { background:#1D4ED8; }
+    .btn-soft { background:#E2E8F0; color:#0F172A; }
+    .btn-green { background:var(--green); color:#fff; }
+    .note { font-size:13px; color:var(--muted); margin-top:10px; }
+    .score-banner { background:#fff; border-radius:16px; padding:22px; border:1px solid var(--border); display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:16px; box-shadow:0 4px 14px rgba(0,0,0,0.05); }
+    .score-circle { width:108px; height:108px; border-radius:50%; display:flex; flex-direction:column; align-items:center; justify-content:center; font-weight:900; border:8px solid #CBD5E1; flex-shrink:0; }
+    .check-card { background:#fff; border:1px solid var(--border); border-radius:14px; padding:18px; margin-bottom:12px; box-shadow:0 2px 8px rgba(0,0,0,0.04); }
+    .check-head { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; margin-bottom:8px; }
+    .badge { padding:5px 12px; border-radius:999px; font-size:12px; font-weight:800; }
+    .b-ok { background:var(--green-bg); color:var(--green); }
+    .b-warn { background:var(--amber-bg); color:var(--amber); }
+    .b-fail { background:var(--red-bg); color:var(--red); }
+    .ev { margin-top:10px; background:#F8FAFC; border:1px solid #E2E8F0; padding:9px 12px; border-radius:8px; font-family:Consolas, monospace; font-size:12.5px; word-break:break-all; color:#334155; }
+    .print-only { display:none; }
+    @media print {
+      .no-print { display:none !important; }
+      .print-only { display:block; }
+      body { background:#fff; }
+      .hero { background:#0F172A !important; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="wrap">
+      <span class="tag">🛡️ Ciberseguridad PyME • Diagnóstico Pasivo DNS</span>
+      <h1>PyME Security QuickCheck</h1>
+      <p class="sub">Evalúa en segundos si un dominio corporativo está protegido contra suplantación de correos y estafas de facturas falsas (SPF, DMARC, DKIM y MX) usando consultas públicas DNS-over-HTTPS.</p>
+    </div>
+  </header>
+
+  <main class="wrap" style="padding:0 16px 48px;">
+    <div class="search-card no-print">
+      <div class="row">
+        <input id="domainInput" class="input" type="text" placeholder="Ej. miempresa.com.mx" onkeydown="if(event.key==='Enter') auditarDominio()">
+        <button class="btn btn-primary" onclick="auditarDominio()">🔍 Analizar dominio</button>
+        <button class="btn btn-soft" onclick="cargarEjemplo()">🧪 Ver ejemplo</button>
+      </div>
+      <div class="note">
+        ⚖️ <b>100% pasivo y no intrusivo:</b> solo consulta registros públicos DNS (MX, TXT, DMARC, DKIM). Para auditoría completa incluyendo certificado TLS y cabeceras HTTP, ejecuta <code>Audit-PymeDomain.ps1</code> en Windows.
+      </div>
+    </div>
+
+    <div id="statusBox" style="display:none; text-align:center; padding:24px; font-weight:700; color:var(--muted);"></div>
+    <div id="resultsWrap" style="display:none;"></div>
+  </main>
+
+  <script>
+    async function dnsLookup(name, type) {
+      const url = 'https://dns.google/resolve?name=' + encodeURIComponent(name) + '&type=' + encodeURIComponent(type);
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('Error consultando DNS');
+      const data = await res.json();
+      return data.Answer || [];
+    }
+
+    function cleanTxt(str) {
+      return String(str || '').replace(/^"|"$/g, '').replace(/"\s*"/g, '');
+    }
+
+    async function auditarDominio() {
+      const raw = document.getElementById('domainInput').value.trim().toLowerCase()
+        .replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+      if (!raw || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(raw)) {
+        alert('Escribe un dominio válido, por ejemplo: empresa.com.mx');
+        return;
+      }
+
+      const status = document.getElementById('statusBox');
+      const results = document.getElementById('resultsWrap');
+      status.style.display = 'block';
+      status.textContent = '🔎 Consultando registros públicos DNS de ' + raw + '...';
+      results.style.display = 'none';
+
+      try {
+        const [mxAns, txtAns, dmarcAns] = await Promise.all([
+          dnsLookup(raw, 'MX'),
+          dnsLookup(raw, 'TXT'),
+          dnsLookup('_dmarc.' + raw, 'TXT')
+        ]);
+
+        // Revisar selectores DKIM comunes en paralelo
+        const selectors = ['google', 'selector1', 'selector2', 'default', 'k1', 'mail'];
+        const dkimResults = await Promise.all(selectors.map(async function(sel) {
+          const ans = await dnsLookup(sel + '._domainkey.' + raw, 'TXT').catch(function() { return []; });
+          return ans.length ? sel : null;
+        }));
+        const dkimFound = dkimResults.filter(Boolean);
+
+        const checks = [];
+
+        // 1. MX
+        const mxList = mxAns.map(function(a) { return a.data; }).join(', ');
+        let provider = 'No detectado';
+        if (/google\.com|googlemail\.com/i.test(mxList)) provider = 'Google Workspace';
+        else if (/protection\.outlook\.com/i.test(mxList)) provider = 'Microsoft 365';
+        else if (/zoho\.com/i.test(mxList)) provider = 'Zoho Mail';
+        else if (mxList) provider = 'Servidor propio / Hosting compartido';
+
+        checks.push({
+          cat: 'Correo Corporativo',
+          name: 'Proveedor de Correo (MX)',
+          status: mxList ? 'OK' : 'WARN',
+          pts: mxList ? 15 : 5,
+          max: 15,
+          summary: mxList ? ('Detectado: ' + provider) : 'Sin registros MX públicos',
+          impact: 'Identifica la plataforma de correo donde deben aplicarse políticas de 2FA/MFA.',
+          rec: 'Activar autenticación de dos pasos (2FA) obligatoria en todas las cuentas de ' + provider + '.',
+          ev: mxList || '(vacío)'
+        });
+
+        // 2. SPF
+        const spfRec = txtAns.map(function(a) { return cleanTxt(a.data); }).find(function(t) { return /^v=spf1\b/i.test(t); });
+        if (!spfRec) {
+          checks.push({
+            cat: 'Anti-Suplantación', name: 'Registro SPF', status: 'FAIL', pts: 0, max: 30,
+            summary: 'No existe registro SPF publicado',
+            impact: 'CRÍTICO: Cualquiera puede enviar correos haciéndose pasar por @' + raw + ' (fraude de facturas o cambio de CLABE).',
+            rec: 'Publicar un registro TXT SPF autorizando solo servidores legítimos y cerrando con -all.',
+            ev: 'Sin registro v=spf1'
+          });
+        } else if (/\+all|\?all/i.test(spfRec)) {
+          checks.push({
+            cat: 'Anti-Suplantación', name: 'Registro SPF', status: 'FAIL', pts: 5, max: 30,
+            summary: 'SPF demasiado permisivo (+all / ?all)',
+            impact: 'Permite remitentes no autorizados.',
+            rec: 'Endurecer el cierre del SPF a ~all o -all.',
+            ev: spfRec
+          });
+        } else if (/~all/i.test(spfRec)) {
+          checks.push({
+            cat: 'Anti-Suplantación', name: 'Registro SPF', status: 'WARN', pts: 22, max: 30,
+            summary: 'SPF presente con política suave (~all)',
+            impact: 'Marca correos falsos como sospechosos pero algunos servidores aún los entregan.',
+            rec: 'Confirmar remitentes autorizados y migrar a -all junto con DMARC.',
+            ev: spfRec
+          });
+        } else {
+          checks.push({
+            cat: 'Anti-Suplantación', name: 'Registro SPF', status: 'OK', pts: 30, max: 30,
+            summary: 'SPF estricto configurado (-all)',
+            impact: 'Bloquea envíos desde servidores no autorizados.',
+            rec: 'Auditar cada 6 meses para no exceder 10 consultas DNS.',
+            ev: spfRec
+          });
+        }
+
+        // 3. DMARC
+        const dmarcRec = dmarcAns.map(function(a) { return cleanTxt(a.data); }).find(function(t) { return /^v=DMARC1\b/i.test(t); });
+        if (!dmarcRec) {
+          checks.push({
+            cat: 'Anti-Suplantación', name: 'Política DMARC', status: 'FAIL', pts: 0, max: 35,
+            summary: 'Sin política DMARC publicada',
+            impact: 'CRÍTICO: Sin DMARC, clientes y proveedores no bloquean correos falsificados que usan tu marca.',
+            rec: 'Publicar _dmarc.' + raw + ' en modo p=quarantine y posteriormente p=reject con reportes RUA.',
+            ev: 'No existe _dmarc.' + raw
+          });
+        } else if (/p=reject/i.test(dmarcRec)) {
+          checks.push({
+            cat: 'Anti-Suplantación', name: 'Política DMARC', status: 'OK', pts: 35, max: 35,
+            summary: 'DMARC estricto activo (p=reject)',
+            impact: 'Excelente protección: los correos falsos son rechazados automáticamente.',
+            rec: 'Revisar periódicamente los reportes RUA de entrega.',
+            ev: dmarcRec
+          });
+        } else if (/p=quarantine/i.test(dmarcRec)) {
+          checks.push({
+            cat: 'Anti-Suplantación', name: 'Política DMARC', status: 'OK', pts: 28, max: 35,
+            summary: 'DMARC en cuarentena (p=quarantine)',
+            impact: 'Los correos falsificados se envían a la carpeta de Spam.',
+            rec: 'Subir a p=reject una vez verificados todos los sistemas legítimos.',
+            ev: dmarcRec
+          });
+        } else {
+          checks.push({
+            cat: 'Anti-Suplantación', name: 'Política DMARC', status: 'WARN', pts: 12, max: 35,
+            summary: 'DMARC en modo solo monitoreo (p=none)',
+            impact: 'No detiene ataques de suplantación; solo observa.',
+            rec: 'Pasar de p=none a p=quarantine y luego p=reject.',
+            ev: dmarcRec
+          });
+        }
+
+        // 4. DKIM
+        checks.push({
+          cat: 'Autenticación',
+          name: 'Firma Criptográfica DKIM',
+          status: dkimFound.length ? 'OK' : 'WARN',
+          pts: dkimFound.length ? 20 : 6,
+          max: 20,
+          summary: dkimFound.length ? ('DKIM activo (selector: ' + dkimFound.join(', ') + ')') : 'No se hallaron selectores DKIM comunes',
+          impact: dkimFound.length ? 'Garantiza que el correo no fue alterado en tránsito.' : 'Sin DKIM es más probable que tus cotizaciones caigan en Spam.',
+          rec: dkimFound.length ? 'Usar llaves de 2048 bits y rotarlas anualmente.' : 'Activar DKIM en el panel de administración de tu proveedor de correo.',
+          ev: dkimFound.length ? dkimFound.join(', ') : 'Selectores probados: ' + selectors.join(', ')
+        });
+
+        renderReporte(raw, checks);
+        status.style.display = 'none';
+      } catch (err) {
+        status.textContent = '❌ No se pudo completar la consulta: ' + (err.message || err);
+      }
+    }
+
+    function cargarEjemplo() {
+      document.getElementById('domainInput').value = 'pyme-ejemplo-industrial.com.mx';
+      renderReporte('pyme-ejemplo-industrial.com.mx (Demo)', [
+        {
+          cat: 'Correo Corporativo', name: 'Proveedor de Correo (MX)', status: 'OK', pts: 15, max: 15,
+          summary: 'Detectado: Microsoft 365',
+          impact: 'Plataforma empresarial sólida si cuenta con 2FA obligatorio.',
+          rec: 'Confirmar que todos los usuarios tengan Microsoft Authenticator activo y deshabilitar protocolos legacy.',
+          ev: '0 pyme-ejemplo-industrial-com-mx.mail.protection.outlook.com.'
+        },
+        {
+          cat: 'Anti-Suplantación', name: 'Registro SPF', status: 'WARN', pts: 22, max: 30,
+          summary: 'SPF presente con política suave (~all)',
+          impact: 'Correos falsos aún pueden llegar a bandeja de entrada de clientes o bancos.',
+          rec: 'Endurecer a -all después de validar el ERP/facturador.',
+          ev: 'v=spf1 include:spf.protection.outlook.com ~all'
+        },
+        {
+          cat: 'Anti-Suplantación', name: 'Política DMARC', status: 'FAIL', pts: 0, max: 35,
+          summary: 'Sin política DMARC publicada',
+          impact: 'CRÍTICO: Un atacante puede suplantar a cobranza@pyme-ejemplo-industrial.com.mx y pedir a tus clientes depositar en otra CLABE.',
+          rec: 'Configurar _dmarc con p=quarantine y luego p=reject + reportes RUA.',
+          ev: 'No existe registro TXT en _dmarc.pyme-ejemplo-industrial.com.mx'
+        },
+        {
+          cat: 'Autenticación', name: 'Firma Criptográfica DKIM', status: 'WARN', pts: 6, max: 20,
+          summary: 'No se hallaron selectores DKIM comunes',
+          impact: 'Reduce la entregabilidad de facturas y debilita DMARC.',
+          rec: 'Activar DKIM en Microsoft 365 Defender (selector1 / selector2).',
+          ev: 'Selectores probados: google, selector1, selector2, default, k1, mail'
+        }
+      ]);
+    }
+
+    function renderReporte(domain, checks) {
+      const total = checks.reduce(function(a, c) { return a + c.pts; }, 0);
+      const max = checks.reduce(function(a, c) { return a + c.max; }, 0);
+      const score = Math.round((total / Math.max(1, max)) * 100);
+      const color = score >= 80 ? '#15803D' : (score >= 50 ? '#B45309' : '#DC2626');
+      const label = score >= 80 ? 'BUENA POSTURA' : (score >= 50 ? 'RIESGO MODERADO' : 'RIESGO CRÍTICO');
+
+      const cards = checks.map(function(c) {
+        const bCls = c.status === 'OK' ? 'b-ok' : (c.status === 'WARN' ? 'b-warn' : 'b-fail');
+        const bTxt = c.status === 'OK' ? 'APROBADO' : (c.status === 'WARN' ? 'ATENCIÓN' : 'CRÍTICO');
+        return (
+          '<div class="check-card">' +
+            '<div class="check-head">' +
+              '<div>' +
+                '<div style="font-size:12px; font-weight:700; color:#64748B; text-transform:uppercase;">' + esc(c.cat) + '</div>' +
+                '<div style="font-size:19px; font-weight:800;">' + esc(c.name) + '</div>' +
+              '</div>' +
+              '<span class="badge ' + bCls + '">' + bTxt + ' (' + c.pts + '/' + c.max + ')</span>' +
+            '</div>' +
+            '<p style="margin:6px 0;"><b>Resultado:</b> ' + esc(c.summary) + '</p>' +
+            '<p style="margin:6px 0;"><b>Impacto de negocio:</b> ' + esc(c.impact) + '</p>' +
+            '<p style="margin:6px 0;"><b>Recomendación:</b> ' + esc(c.rec) + '</p>' +
+            '<div class="ev">Evidencia: ' + esc(c.ev) + '</div>' +
+          '</div>'
+        );
+      }).join('');
+
+      const wrap = document.getElementById('resultsWrap');
+      wrap.style.display = 'block';
+      wrap.innerHTML =
+        '<div class="score-banner">' +
+          '<div style="display:flex; align-items:center; gap:18px; flex-wrap:wrap;">' +
+            '<div class="score-circle" style="border-color:' + color + '; color:' + color + ';">' +
+              '<span style="font-size:30px;">' + score + '</span>' +
+              '<span style="font-size:11px;">DE 100</span>' +
+            '</div>' +
+            '<div>' +
+              '<div style="font-size:13px; font-weight:800; color:' + color + ';">' + label + '</div>' +
+              '<h2 style="margin:2px 0 4px;">' + esc(domain) + '</h2>' +
+              '<div style="font-size:14px; color:#475569;">Evaluación pasiva • ' + new Date().toLocaleDateString('es-MX') + '</div>' +
+            '</div>' +
+          '</div>' +
+          '<button class="btn btn-green no-print" onclick="window.print()">🖨️ Guardar PDF</button>' +
+        '</div>' + cards;
+    }
+
+    function esc(s) {
+      return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+  </script>
+</body>
+</html>
